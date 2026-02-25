@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>IPTV Player - Interface moderne</title>
+    <style>
+        /* (le même CSS que précédemment, je ne le recopie pas pour gagner de la place,
+           mais vous devez le conserver à l'identique) */
+    </style>
+</head>
+<body>
+    <div id="header">
+        <div id="inputContainer">
+            <input type="text" id="playlistUrl" placeholder="URL de la playlist M3U">
+            <button id="loadButton" onclick="loadPlaylist()">Charger</button>
+        </div>
+    </div>
+
+    <div id="channelsContainer" tabindex="0" onkeydown="handleKeyDown(event)">
+        <div class="info">Chargement automatique...</div>
+    </div>
+
+    <div id="videoContainer">
+        <video id="videoPlayer" controls autoplay></video>
+    </div>
+
+    <script>
+        // Variables globales
+        var channels = [];
+        var selectedIndex = -1;
+        var channelsContainer = document.getElementById('channelsContainer');
+        var videoPlayer = document.getElementById('videoPlayer');
+
+        // Fonction de chargement de la playlist
+        function loadPlaylist() {
+            var urlInput = document.getElementById('playlistUrl');
+            var playlistUrl = urlInput.value.trim();
+
+            if (!playlistUrl) {
+                showError('Veuillez entrer une URL.');
+                return;
+            }
+
+            showInfo('Chargement de la playlist...');
+
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', playlistUrl, true);
+            xhr.onreadystatechange = function() {
+                if (xhr.readyState === 4) {
+                    if (xhr.status === 200) {
+                        parseM3U(xhr.responseText);
+                    } else {
+                        showError('Erreur de chargement (statut ' + xhr.status + ')');
+                    }
+                }
+            };
+            xhr.onerror = function() {
+                showError('Impossible de contacter le serveur (CORS probable).');
+            };
+            xhr.send();
+        }
+
+        // Analyse du fichier M3U
+        function parseM3U(content) {
+            var lines = content.split(/\r?\n/);
+            channels = [];
+            var currentInfo = null;
+
+            for (var i = 0; i < lines.length; i++) {
+                var line = lines[i].trim();
+
+                if (line.startsWith('#EXTINF:')) {
+                    var commaIndex = line.indexOf(',');
+                    var name = (commaIndex !== -1) ? line.substring(commaIndex + 1).trim() : 'Inconnue';
+                    var logoMatch = line.match(/tvg-logo="([^"]*)"/i);
+                    var logo = logoMatch ? logoMatch[1] : null;
+                    currentInfo = { name: name, logo: logo, url: '' };
+                } else if (line && !line.startsWith('#') && currentInfo) {
+                    currentInfo.url = line;
+                    channels.push(currentInfo);
+                    currentInfo = null;
+                }
+            }
+
+            if (channels.length === 0) {
+                showError('Aucune chaîne trouvée.');
+            } else {
+                displayChannels();
+            }
+        }
+
+        // Affichage des chaînes avec logos
+        function displayChannels() {
+            var html = '';
+            for (var i = 0; i < channels.length; i++) {
+                var ch = channels[i];
+                var logoHtml = ch.logo ? '<img class="channel-logo" src="' + ch.logo + '" alt="" onerror="this.style.display=\'none\'">' : '<div class="channel-logo" style="background:#444;"></div>';
+                html += '<div class="channel-item" data-index="' + i + '">' +
+                        logoHtml +
+                        '<span class="channel-name">' + escapeHtml(ch.name) + '</span>' +
+                        '</div>';
+            }
+            channelsContainer.innerHTML = html;
+
+            selectedIndex = channels.length > 0 ? 0 : -1;
+            highlightSelected();
+            channelsContainer.focus();
+        }
+
+        // Mise en surbrillance
+        function highlightSelected() {
+            var items = channelsContainer.getElementsByClassName('channel-item');
+            for (var i = 0; i < items.length; i++) {
+                var idx = parseInt(items[i].getAttribute('data-index'), 10);
+                if (idx === selectedIndex) {
+                    items[i].classList.add('selected');
+                    if (items[i].scrollIntoViewIfNeeded) {
+                        items[i].scrollIntoViewIfNeeded(false);
+                    } else {
+                        var containerTop = channelsContainer.scrollTop;
+                        var containerBottom = containerTop + channelsContainer.clientHeight;
+                        var itemTop = items[i].offsetTop;
+                        var itemBottom = itemTop + items[i].offsetHeight;
+                        if (itemTop < containerTop) {
+                            channelsContainer.scrollTop = itemTop;
+                        } else if (itemBottom > containerBottom) {
+                            channelsContainer.scrollTop = itemBottom - channelsContainer.clientHeight;
+                        }
+                    }
+                } else {
+                    items[i].classList.remove('selected');
+                }
+            }
+        }
+
+        // Gestion des touches de la télécommande
+        function handleKeyDown(event) {
+            var key = event.keyCode;
+            if (key === 38) { // Haut
+                event.preventDefault();
+                if (selectedIndex > 0) {
+                    selectedIndex--;
+                    highlightSelected();
+                }
+            } else if (key === 40) { // Bas
+                event.preventDefault();
+                if (selectedIndex < channels.length - 1) {
+                    selectedIndex++;
+                    highlightSelected();
+                }
+            } else if (key === 13) { // Entrée
+                event.preventDefault();
+                playSelectedChannel();
+            }
+        }
+
+        // Lecture de la chaîne sélectionnée
+        function playSelectedChannel() {
+            if (selectedIndex >= 0 && selectedIndex < channels.length) {
+                var channel = channels[selectedIndex];
+                videoPlayer.src = channel.url;
+                videoPlayer.play().catch(function(error) {
+                    showError('Erreur de lecture du flux.');
+                });
+            }
+        }
+
+        // Fonctions utilitaires
+        function showError(message) {
+            channelsContainer.innerHTML = '<div class="error">' + escapeHtml(message) + '</div>';
+        }
+
+        function showInfo(message) {
+            channelsContainer.innerHTML = '<div class="info">' + escapeHtml(message) + '</div>';
+        }
+
+        function escapeHtml(text) {
+            var div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // === INTÉGRATION DE L'URL PAR DÉFAUT ===
+        window.onload = function() {
+            var defaultUrl = "https://iptv-org.github.io/iptv/index.country.m3u";
+            document.getElementById('playlistUrl').value = defaultUrl;
+            loadPlaylist(); // Charge automatiquement
+            channelsContainer.focus();
+        };
+    </script>
+</body>
+</html>
